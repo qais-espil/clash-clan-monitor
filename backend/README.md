@@ -16,6 +16,29 @@ Update `.env` with `DATABASE_URL`, `CLASH_ROYALE_API_TOKEN`, and optionally `DEF
 
 ## Database
 
+The app reads the PostgreSQL connection string from `DATABASE_URL` in `.env`.
+
+Your current error:
+
+```text
+FATAL: password authentication failed for user "postgres"
+```
+
+means Alembic reached PostgreSQL, but the username/password in `DATABASE_URL` did not match that server.
+
+You have two good options:
+
+1. Update `.env` to match your existing local PostgreSQL credentials.
+2. Start the included local database, which matches `.env.example`.
+
+The Docker database listens on container port `5432`, but is exposed on host port `5433` so it can run beside an existing local PostgreSQL server.
+
+```powershell
+docker compose up -d postgres
+```
+
+Then run:
+
 ```powershell
 alembic upgrade head
 ```
