@@ -55,3 +55,7 @@ fastapi dev app/main.py
 - `POST /sync/clan-members`
 - `GET /members/current`
 - `GET /events/recent`
+- `POST /admin/notes`
+- `GET /members/{player_tag}/notes`
+- `POST /admin/kick-records`
+- `GET /members/{player_tag}/kick-records`

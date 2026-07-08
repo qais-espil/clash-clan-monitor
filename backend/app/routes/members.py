@@ -58,8 +58,9 @@ def recent_events(
     settings: Settings = Depends(get_settings),
 ) -> list[dict[str, str]]:
     clan = resolve_clan(session, settings, clan_tag)
-    events = session.exec(
-        select(MemberEvent)
+    rows = session.exec(
+        select(MemberEvent, Player)
+        .join(Player, Player.player_tag == MemberEvent.player_tag, isouter=True)
         .where(MemberEvent.clan_id == clan.id)
         .order_by(MemberEvent.event_time.desc())
         .limit(limit)
@@ -68,9 +69,10 @@ def recent_events(
     return [
         {
             "player_tag": event.player_tag,
+            "name": player.current_name if player else event.player_tag,
             "event_type": event.event_type,
             "event_time": event.event_time.isoformat(),
             "source": event.source,
         }
-        for event in events
+        for event, player in rows
     ]
