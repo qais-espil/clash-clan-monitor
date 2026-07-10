@@ -5,6 +5,7 @@ from app.models.member_event import EventType, MemberEvent
 from app.models.member_snapshot import MemberSnapshot
 from app.models.membership import MembershipStatus, ClanMembership
 from app.models.player import Player
+from app.models.user import User, UserRole, UserStatus
 
 __all__ = [
     "Clan",
@@ -16,4 +17,7 @@ __all__ = [
     "MemberSnapshot",
     "MembershipStatus",
     "Player",
+    "User",
+    "UserRole",
+    "UserStatus",
 ]

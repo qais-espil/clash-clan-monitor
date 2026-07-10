@@ -52,6 +52,12 @@ fastapi dev app/main.py
 ## Endpoints
 
 - `GET /health`
+- `POST /auth/register`
+- `POST /auth/login`
+- `GET /auth/me`
+- `GET /admin/users/pending`
+- `POST /admin/users/{user_id}/approve`
+- `POST /admin/users/{user_id}/reject`
 - `POST /sync/clan-members`
 - `GET /members/current`
 - `GET /events/recent`
@@ -59,3 +65,24 @@ fastapi dev app/main.py
 - `GET /members/{player_tag}/notes`
 - `POST /admin/kick-records`
 - `GET /members/{player_tag}/kick-records`
+
+## Auth
+
+Set a real `JWT_SECRET_KEY` in `.env` before using accounts outside local development.
+
+Create the first owner account manually:
+
+```powershell
+.\.vev\Scripts\python.exe -m app.seed_user --player-tag "#YOURTAG" --username owner --password "change-this-password" --role owner
+```
+
+Login returns a bearer token:
+
+```powershell
+Invoke-RestMethod -Method Post `
+  -Uri http://127.0.0.1:8000/auth/login `
+  -ContentType "application/json" `
+  -Body '{"username":"owner","password":"change-this-password"}'
+```
+
+Use that token for protected admin endpoints.

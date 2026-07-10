@@ -6,7 +6,8 @@ from sqlmodel import Session, select
 
 from app.config import Settings, get_settings
 from app.database import get_session
-from app.models import AdminNote, Clan, KickRecord
+from app.models import AdminNote, Clan, KickRecord, User
+from app.security import ensure_admin_or_self, get_current_user, require_admin
 from app.services.clan_sync import normalize_tag
 
 
@@ -16,7 +17,7 @@ router = APIRouter(tags=["admin-history"])
 class AdminNoteCreate(BaseModel):
     player_tag: str
     note: str = Field(min_length=1)
-    created_by: str = Field(min_length=1)
+    created_by: str | None = None
     clan_tag: str | None = None
 
 
@@ -24,7 +25,7 @@ class KickRecordCreate(BaseModel):
     player_tag: str
     reason_category: str = Field(min_length=1)
     reason_note: str | None = None
-    kicked_by: str = Field(min_length=1)
+    kicked_by: str | None = None
     kicked_at: datetime | None = None
     clan_tag: str | None = None
 
@@ -68,13 +69,14 @@ def create_admin_note(
     request: AdminNoteCreate,
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
+    current_user: User = Depends(require_admin),
 ) -> dict[str, int | str]:
     clan = resolve_clan(session, settings, request.clan_tag)
     note = AdminNote(
         clan_id=clan.id,
         player_tag=normalize_tag(request.player_tag),
         note=request.note,
-        created_by=request.created_by,
+        created_by=current_user.username,
     )
     session.add(note)
     session.commit()
@@ -88,7 +90,9 @@ def player_admin_notes(
     clan_tag: str | None = Query(default=None),
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
+    current_user: User = Depends(get_current_user),
 ) -> list[dict[str, int | str]]:
+    ensure_admin_or_self(player_tag, current_user)
     clan = resolve_clan(session, settings, clan_tag)
     notes = session.exec(
         select(AdminNote)
@@ -106,6 +110,7 @@ def create_kick_record(
     request: KickRecordCreate,
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
+    current_user: User = Depends(require_admin),
 ) -> dict[str, int | str | None]:
     clan = resolve_clan(session, settings, request.clan_tag)
     record = KickRecord(
@@ -113,7 +118,7 @@ def create_kick_record(
         player_tag=normalize_tag(request.player_tag),
         reason_category=request.reason_category,
         reason_note=request.reason_note,
-        kicked_by=request.kicked_by,
+        kicked_by=current_user.username,
         kicked_at=request.kicked_at or datetime.now(timezone.utc),
     )
     session.add(record)
@@ -128,7 +133,9 @@ def player_kick_records(
     clan_tag: str | None = Query(default=None),
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
+    current_user: User = Depends(get_current_user),
 ) -> list[dict[str, int | str | None]]:
+    ensure_admin_or_self(player_tag, current_user)
     clan = resolve_clan(session, settings, clan_tag)
     records = session.exec(
         select(KickRecord)

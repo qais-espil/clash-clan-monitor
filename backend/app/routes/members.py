@@ -3,7 +3,8 @@ from sqlmodel import Session, select
 
 from app.config import Settings, get_settings
 from app.database import get_session
-from app.models import Clan, ClanMembership, MemberEvent, MembershipStatus, Player
+from app.models import Clan, ClanMembership, MemberEvent, MembershipStatus, Player, User
+from app.security import require_admin
 from app.services.clan_sync import normalize_tag
 
 
@@ -26,6 +27,7 @@ def current_members(
     clan_tag: str | None = Query(default=None),
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
+    current_user: User = Depends(require_admin),
 ) -> list[dict[str, str]]:
     clan = resolve_clan(session, settings, clan_tag)
     rows = session.exec(
@@ -56,6 +58,7 @@ def recent_events(
     limit: int = Query(default=50, ge=1, le=200),
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
+    current_user: User = Depends(require_admin),
 ) -> list[dict[str, str]]:
     clan = resolve_clan(session, settings, clan_tag)
     rows = session.exec(

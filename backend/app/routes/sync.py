@@ -4,6 +4,8 @@ from sqlmodel import Session
 
 from app.config import Settings, get_settings
 from app.database import get_session
+from app.models import User
+from app.security import require_admin
 from app.services.clan_sync import sync_clan_members
 from app.services.clash_api import ClashApiError, ClashRoyaleClient
 
@@ -20,6 +22,7 @@ async def sync_members(
     request: ClanSyncRequest,
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
+    current_user: User = Depends(require_admin),
 ) -> dict[str, int | str]:
     clan_tag = request.clan_tag or settings.default_clan_tag
     if not clan_tag:
