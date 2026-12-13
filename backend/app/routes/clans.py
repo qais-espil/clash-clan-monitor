@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func
@@ -33,10 +33,11 @@ def overview(
     clan = resolve_clan(session, settings, clan_tag)
     today = datetime.now(timezone.utc).date()
     start = today - timedelta(days=6)
+    window_start = datetime.combine(start, time.min, tzinfo=timezone.utc)
     # Compare one roster per UTC day. Frequent polls shouldn't inflate totals.
     latest = select(func.max(MemberSnapshot.snapshot_time)).where(
         MemberSnapshot.clan_id == clan.id,
-        MemberSnapshot.snapshot_time >= start,
+        MemberSnapshot.snapshot_time >= window_start,
     ).group_by(func.date(MemberSnapshot.snapshot_time))
     daily = session.exec(
         select(
@@ -53,12 +54,12 @@ def overview(
         select(MemberEvent.event_time).where(
             MemberEvent.clan_id == clan.id,
             MemberEvent.event_type == EventType.REJOINED.value,
-            MemberEvent.event_time >= start,
+            MemberEvent.event_time >= window_start,
         )
     ).all()
     series = [
-        {"date": time.date(), "members": count, "trophies": round(avg or 0), "donations": donations or 0}
-        for time, count, avg, donations in daily
+        {"date": stamp.date(), "members": count, "trophies": round(avg or 0), "donations": donations or 0}
+        for stamp, count, avg, donations in daily
     ]
     # An empty roster has no per-player snapshots.
     if clan.last_synced_at and clan.last_synced_at.date() >= start:
