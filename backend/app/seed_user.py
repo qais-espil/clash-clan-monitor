@@ -1,4 +1,5 @@
 import argparse
+from getpass import getpass
 
 from sqlmodel import Session, select
 
@@ -12,7 +13,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Seed an initial owner/admin/member user.")
     parser.add_argument("--player-tag", required=True)
     parser.add_argument("--username", required=True)
-    parser.add_argument("--password", required=True)
+    parser.add_argument("--password", help="Defaults to an interactive prompt.")
     parser.add_argument("--role", choices=[role.value for role in UserRole], default=UserRole.OWNER.value)
     return parser.parse_args()
 
@@ -20,6 +21,9 @@ def parse_args() -> argparse.Namespace:
 def main() -> None:
     args = parse_args()
     player_tag = normalize_tag(args.player_tag)
+    password = args.password or getpass("Password: ")
+    if len(password) < 8:
+        raise SystemExit("Use at least eight characters for the password.")
 
     with Session(engine) as session:
         existing_user = session.exec(
@@ -31,7 +35,7 @@ def main() -> None:
         user = User(
             player_tag=player_tag,
             username=args.username,
-            password_hash=hash_password(args.password),
+            password_hash=hash_password(password),
             role=args.role,
             status=UserStatus.ACTIVE.value,
         )

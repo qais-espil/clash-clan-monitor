@@ -4,7 +4,7 @@ from sqlmodel import Session, select
 
 from app.config import Settings, get_settings
 from app.database import get_session
-from app.models import ClanMembership, MembershipStatus, User, UserRole, UserStatus
+from app.models import Clan, ClanMembership, MembershipStatus, User, UserRole, UserStatus
 from app.security import create_access_token, get_current_user, hash_password, require_admin, verify_password
 from app.services.clan_sync import normalize_tag
 
@@ -35,20 +35,22 @@ def serialize_user(user: User) -> dict[str, int | str]:
     }
 
 
-def active_membership_exists(session: Session, player_tag: str) -> bool:
-    membership = session.exec(
-        select(ClanMembership).where(
-            ClanMembership.player_tag == player_tag,
-            ClanMembership.status == MembershipStatus.ACTIVE.value,
-        )
-    ).first()
-    return membership is not None
+def active_membership_exists(session: Session, player_tag: str, clan_tag: str | None) -> bool:
+    query = select(ClanMembership).where(
+        ClanMembership.player_tag == player_tag,
+        ClanMembership.status == MembershipStatus.ACTIVE.value,
+    )
+    if clan_tag:
+        query = query.join(Clan).where(Clan.clan_tag == normalize_tag(clan_tag))
+    return session.exec(query).first() is not None
 
 
 @router.post("/register", status_code=status.HTTP_201_CREATED)
-def register(request: RegisterRequest, session: Session = Depends(get_session)) -> dict[str, int | str]:
+def register(
+    request: RegisterRequest, session: Session = Depends(get_session), settings: Settings = Depends(get_settings)
+) -> dict[str, int | str]:
     player_tag = normalize_tag(request.player_tag)
-    if not active_membership_exists(session, player_tag):
+    if not active_membership_exists(session, player_tag, settings.default_clan_tag):
         raise HTTPException(status_code=400, detail="Player tag is not an active clan member.")
 
     existing_user = session.exec(
@@ -101,15 +103,25 @@ def pending_users(
     return [serialize_user(user) for user in users]
 
 
+def pending_member(session: Session, user_id: int) -> User:
+    user = session.get(User, user_id, with_for_update=True)
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found.")
+    if user.role != UserRole.MEMBER.value or user.status != UserStatus.PENDING.value:
+        raise HTTPException(status_code=409, detail="Only pending member requests can be reviewed.")
+    return user
+
+
 @admin_router.post("/{user_id}/approve")
 def approve_user(
     user_id: int,
     session: Session = Depends(get_session),
     current_user: User = Depends(require_admin),
+    settings: Settings = Depends(get_settings),
 ) -> dict[str, int | str]:
-    user = session.get(User, user_id)
-    if user is None:
-        raise HTTPException(status_code=404, detail="User not found.")
+    user = pending_member(session, user_id)
+    if not active_membership_exists(session, user.player_tag, settings.default_clan_tag):
+        raise HTTPException(status_code=409, detail="This player is no longer an active member.")
     user.status = UserStatus.ACTIVE.value
     session.add(user)
     session.commit()
@@ -123,9 +135,7 @@ def reject_user(
     session: Session = Depends(get_session),
     current_user: User = Depends(require_admin),
 ) -> dict[str, int | str]:
-    user = session.get(User, user_id)
-    if user is None:
-        raise HTTPException(status_code=404, detail="User not found.")
+    user = pending_member(session, user_id)
     user.status = UserStatus.REJECTED.value
     session.add(user)
     session.commit()

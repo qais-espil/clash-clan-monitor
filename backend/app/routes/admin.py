@@ -1,12 +1,13 @@
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
 from app.config import Settings, get_settings
 from app.database import get_session
-from app.models import AdminNote, Clan, KickRecord, User
+from app.models import AdminNote, KickRecord, User
+from app.routes.clans import resolve_clan
 from app.security import ensure_admin_or_self, get_current_user, require_admin
 from app.services.clan_sync import normalize_tag
 
@@ -28,17 +29,6 @@ class KickRecordCreate(BaseModel):
     kicked_by: str | None = None
     kicked_at: datetime | None = None
     clan_tag: str | None = None
-
-
-def resolve_clan(session: Session, settings: Settings, clan_tag: str | None) -> Clan:
-    requested_tag = clan_tag or settings.default_clan_tag
-    if not requested_tag:
-        raise HTTPException(status_code=400, detail="Provide clan_tag or configure DEFAULT_CLAN_TAG.")
-
-    clan = session.exec(select(Clan).where(Clan.clan_tag == normalize_tag(requested_tag))).first()
-    if clan is None:
-        raise HTTPException(status_code=404, detail="Clan has not been synced yet.")
-    return clan
 
 
 def serialize_note(note: AdminNote) -> dict[str, int | str]:

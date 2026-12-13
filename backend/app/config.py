@@ -1,4 +1,5 @@
 from functools import lru_cache
+from secrets import token_urlsafe
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -21,10 +22,8 @@ class Settings(BaseSettings):
         validation_alias="CLASH_ROYALE_API_TOKEN",
     )
     default_clan_tag: str | None = Field(default=None, validation_alias="DEFAULT_CLAN_TAG")
-    jwt_secret_key: str = Field(
-        default="change-me-in-production",
-        validation_alias="JWT_SECRET_KEY",
-    )
+    jwt_secret_key: str = Field(default_factory=lambda: token_urlsafe(48), validation_alias="JWT_SECRET_KEY")
+    sync_interval_minutes: int = Field(default=0, ge=0, validation_alias="SYNC_INTERVAL_MINUTES")
     jwt_algorithm: str = Field(default="HS256", validation_alias="JWT_ALGORITHM")
     access_token_expire_minutes: int = Field(default=60 * 24, validation_alias="ACCESS_TOKEN_EXPIRE_MINUTES")
 

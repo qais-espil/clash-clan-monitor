@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 from typing import Any, Protocol
 
+from sqlalchemy import or_, text
 from sqlmodel import Session, select
 
 from app.models import (
@@ -12,6 +13,11 @@ from app.models import (
     MembershipStatus,
     Player,
 )
+from app.services.clash_api import ClashApiError
+
+
+class SyncInProgress(RuntimeError):
+    pass
 
 
 class ClanApiClient(Protocol):
@@ -24,11 +30,39 @@ def normalize_tag(tag: str) -> str:
     return cleaned if cleaned.startswith("#") else f"#{cleaned}"
 
 
-async def sync_clan_members(session: Session, api_client: ClanApiClient, clan_tag: str) -> dict[str, int | str]:
-    now = datetime.now(timezone.utc)
+def validate_roster(payload: dict[str, Any], clan_tag: str) -> list[dict[str, Any]]:
+    # Never infer departures from an omitted, truncated or duplicated roster.
+    error = ClashApiError("Clash Royale returned an incomplete clan roster. No changes were saved.")
+    if not isinstance(payload, dict) or not isinstance(payload.get("memberList"), list):
+        raise error
+    members = payload["memberList"]
+    if payload.get("members", len(members)) != len(members) or payload.get("tag", clan_tag) != clan_tag:
+        raise error
+    tags = set()
+    for member in members:
+        if not isinstance(member, dict) or not isinstance(member.get("tag"), str):
+            raise error
+        tag = normalize_tag(member["tag"])
+        if tag == "#" or tag in tags:
+            raise error
+        tags.add(tag)
+    return members
+
+
+async def sync_clan_members(
+    session: Session, api_client: ClanApiClient, clan_tag: str, *, at: datetime | None = None
+) -> dict[str, int | str]:
     normalized_clan_tag = normalize_tag(clan_tag)
+    if session.get_bind().dialect.name == "postgresql":
+        # A manual refresh and a scheduled run can race, even across processes.
+        acquired = session.scalar(
+            text("SELECT pg_try_advisory_xact_lock(hashtext(:tag))"), {"tag": normalized_clan_tag}
+        )
+        if not acquired:
+            raise SyncInProgress("A sync for this clan is already running.")
     clan_payload = await api_client.get_clan(normalized_clan_tag)
-    members = clan_payload.get("memberList", [])
+    members = validate_roster(clan_payload, normalized_clan_tag)
+    now = at or datetime.now(timezone.utc)
 
     clan = session.exec(select(Clan).where(Clan.clan_tag == normalized_clan_tag)).first()
     if clan is None:
@@ -38,15 +72,31 @@ async def sync_clan_members(session: Session, api_client: ClanApiClient, clan_ta
     else:
         clan.name = clan_payload.get("name", clan.name)
         session.add(clan)
+    clan.last_synced_at = now
 
     active_payload_tags = {normalize_tag(member["tag"]) for member in members}
+    players = {
+        p.player_tag: p
+        for p in session.exec(select(Player).where(Player.player_tag.in_(active_payload_tags)))
+    }
+    # Include previously departed players only if they are back on this roster.
+    memberships = {
+        m.player_tag: m
+        for m in session.exec(select(ClanMembership).where(
+            ClanMembership.clan_id == clan.id,
+            or_(
+                ClanMembership.status == MembershipStatus.ACTIVE.value,
+                ClanMembership.player_tag.in_(active_payload_tags),
+            ),
+        ))
+    }
     joined = 0
     rejoined = 0
     left = 0
 
     for member in members:
         player_tag = normalize_tag(member["tag"])
-        player = session.exec(select(Player).where(Player.player_tag == player_tag)).first()
+        player = players.get(player_tag)
         if player is None:
             player = Player(
                 player_tag=player_tag,
@@ -60,12 +110,7 @@ async def sync_clan_members(session: Session, api_client: ClanApiClient, clan_ta
             player.last_seen_at = now
             session.add(player)
 
-        membership = session.exec(
-            select(ClanMembership).where(
-                ClanMembership.clan_id == clan.id,
-                ClanMembership.player_tag == player_tag,
-            )
-        ).first()
+        membership = memberships.get(player_tag)
 
         if membership is None:
             membership = ClanMembership(
@@ -104,14 +149,7 @@ async def sync_clan_members(session: Session, api_client: ClanApiClient, clan_ta
             )
         )
 
-    active_memberships = session.exec(
-        select(ClanMembership).where(
-            ClanMembership.clan_id == clan.id,
-            ClanMembership.status == MembershipStatus.ACTIVE.value,
-        )
-    ).all()
-
-    for membership in active_memberships:
+    for membership in memberships.values():
         if membership.player_tag not in active_payload_tags:
             membership.status = MembershipStatus.LEFT.value
             membership.last_seen_at = now
